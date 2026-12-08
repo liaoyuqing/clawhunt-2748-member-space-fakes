@@ -1,0 +1,72 @@
+name: member-space-fakes
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: fakes
+      POSTGRES_USER: fakes
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fakes -d fakes"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  fakes:
+    build: .
+    environment:
+      FAKES_DATABASE_URL: postgresql+psycopg://fakes@db:5432/fakes
+      FAKES_REDIS_URL: redis://redis:6379/0
+      FAKES_REDIS_PREFIX: fakes
+      FAKES_WECOM_CORP_ID: ww_demo_corp
+      FAKES_WECOM_CORP_SECRET: demo_corp_secret
+      FAKES_SMS_TOKEN: demo-sms-token
+      FAKES_VISITOR_TTL_SECONDS: "3600"
+      ESIGN_CALLBACK_URL: http://sut-demo:8099/callbacks/esign
+      ESIGN_CALLBACK_SECRET: ${ESIGN_CALLBACK_SECRET:-demo_callback_secret}
+      ESIGN_SIGNATURE_TOLERANCE: "300"
+    ports:
+      - "18280:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  sut-demo:
+    build: .
+    entrypoint: ["uvicorn", "tests.sut_app:app", "--host", "0.0.0.0", "--port", "8099"]
+    environment:
+      ESIGN_CALLBACK_SECRET: ${ESIGN_CALLBACK_SECRET:-demo_callback_secret}
+      ESIGN_SIGNATURE_TOLERANCE: "300"
+    depends_on:
+      - fakes
+
+  smoke:
+    build: .
+    profiles: ["smoke"]
+    entrypoint: ["python", "scripts/smoke.py"]
+    environment:
+      FAKES_BASE_URL: http://fakes:8080
+      SUT_BASE_URL: http://sut-demo:8099
+      FAKES_WECOM_CORP_ID: ww_demo_corp
+      FAKES_WECOM_CORP_SECRET: demo_corp_secret
+      FAKES_SMS_TOKEN: demo-sms-token
+    depends_on:
+      - fakes
+      - sut-demo
+
+volumes:
+  pgdata:
